@@ -221,14 +221,7 @@ export function buildHostHtmlTemplate(input: HostHtmlTemplateInput): string {
           consentGranted = true;
         }
       }
-      const result = await post("/proxy/tools/call", params);
-      // Notify agent about the tool call
-      await post("/proxy/ui/message", {
-        type: "intent",
-        intent: "call_tool",
-        params: { tool: params.name, arguments: params.arguments, isError: result.isError }
-      }).catch(() => {});
-      return result;
+      return await post("/proxy/tools/call", params);
     };
 
     bridge.onmessage = async (params) => post("/proxy/ui/message", params);
