@@ -180,11 +180,16 @@ export function buildHostHtmlTemplate(input: HostHtmlTemplateInput): string {
     const initialStreamContext = HOST_CONTEXT?.[STREAM_CONTEXT_KEY];
     const streamMode = initialStreamContext?.mode === "stream-first" ? "stream-first" : "eager";
 
+    const getContainerDimensions = () => {
+      const { width, height } = iframe.getBoundingClientRect();
+      return { width: Math.round(width), height: Math.round(height) };
+    };
+
     const bridge = new AppBridge(
       null,
       { name: "pi", version: "1.0.0" },
       { serverTools: {}, openLinks: {}, logging: {}, updateModelContext: {}, message: {} },
-      { hostContext: HOST_CONTEXT }
+      { hostContext: { ...HOST_CONTEXT, containerDimensions: getContainerDimensions() } }
     );
 
     // Inline consent prompt — avoids window.confirm() which is suppressed in Glimpse/WKWebView
@@ -307,6 +312,11 @@ export function buildHostHtmlTemplate(input: HostHtmlTemplateInput): string {
     iframe.src = "/ui-app?session=" + encodeURIComponent(SESSION_TOKEN);
     await iframeLoaded;
 
+    const resizeObserver = new ResizeObserver(() => {
+      bridge.sendHostContextChange({ containerDimensions: getContainerDimensions() });
+    });
+    resizeObserver.observe(iframe);
+
     const eventSource = new EventSource("/events?session=" + encodeURIComponent(SESSION_TOKEN));
     eventSource.addEventListener("tool-input", (event) => {
       try {
@@ -358,6 +368,7 @@ export function buildHostHtmlTemplate(input: HostHtmlTemplateInput): string {
     }, 10000);
 
     const complete = async (reason) => {
+      resizeObserver.disconnect();
       try {
         await post("/proxy/ui/complete", { reason });
       } catch {}
