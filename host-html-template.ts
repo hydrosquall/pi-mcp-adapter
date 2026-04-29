@@ -85,6 +85,8 @@ export function buildHostHtmlTemplate(input: HostHtmlTemplateInput): string {
     .panel { width: min(680px, calc(100vw - 40px)); background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
     .panel h2 { margin: 0 0 8px; font-size: 16px; }
     .panel p { margin: 0; color: var(--muted); line-height: 1.4; font-size: 14px; white-space: pre-wrap; }
+    .panel-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+    .panel-actions button { padding: 7px 16px; font-size: 13px; }
   </style>
 </head>
 <body>
@@ -109,6 +111,16 @@ export function buildHostHtmlTemplate(input: HostHtmlTemplateInput): string {
       <p id="error-message"></p>
     </div>
   </div>
+  <div class="overlay" id="consent-overlay">
+    <div class="panel">
+      <h2>Allow tool calls?</h2>
+      <p>This UI wants to call server tools on <strong id="consent-server-name"></strong>. Allow for this session?</p>
+      <div class="panel-actions">
+        <button id="consent-deny-btn" class="danger">Deny</button>
+        <button id="consent-allow-btn" class="primary">Allow</button>
+      </div>
+    </div>
+  </div>
   <script type="module">
     import { AppBridge, PostMessageTransport } from ${moduleUrl};
 
@@ -129,9 +141,14 @@ export function buildHostHtmlTemplate(input: HostHtmlTemplateInput): string {
     const cancelBtn = document.getElementById("cancel-btn");
     const errorOverlay = document.getElementById("error-overlay");
     const errorMessage = document.getElementById("error-message");
+    const consentOverlay = document.getElementById("consent-overlay");
+    const consentServerName = document.getElementById("consent-server-name");
+    const consentAllowBtn = document.getElementById("consent-allow-btn");
+    const consentDenyBtn = document.getElementById("consent-deny-btn");
 
     document.getElementById("server-name").textContent = SERVER_NAME;
     document.getElementById("tool-name").textContent = TOOL_NAME;
+    consentServerName.textContent = SERVER_NAME;
 
     const setStatus = (text, isError = false) => {
       statusNode.textContent = text;
@@ -170,17 +187,36 @@ export function buildHostHtmlTemplate(input: HostHtmlTemplateInput): string {
       { hostContext: HOST_CONTEXT }
     );
 
+    // Inline consent prompt — avoids window.confirm() which is suppressed in Glimpse/WKWebView
+    const requestConsent = () => new Promise((resolve) => {
+      consentOverlay.classList.add("visible");
+      const onAllow = async () => {
+        consentOverlay.classList.remove("visible");
+        consentAllowBtn.removeEventListener("click", onAllow);
+        consentDenyBtn.removeEventListener("click", onDeny);
+        await post("/proxy/ui/consent", { approved: true }).catch(() => {});
+        resolve(true);
+      };
+      const onDeny = async () => {
+        consentOverlay.classList.remove("visible");
+        consentAllowBtn.removeEventListener("click", onAllow);
+        consentDenyBtn.removeEventListener("click", onDeny);
+        await post("/proxy/ui/consent", { approved: false }).catch(() => {});
+        resolve(false);
+      };
+      consentAllowBtn.addEventListener("click", onAllow);
+      consentDenyBtn.addEventListener("click", onDeny);
+    });
+
     bridge.oncalltool = async (params) => {
       if (!consentGranted) {
-        const accepted = window.confirm("Allow this UI to call server tools for this session?");
+        const accepted = await requestConsent();
         if (!accepted) {
-          await post("/proxy/ui/consent", { approved: false }).catch(() => {});
           return {
             isError: true,
             content: [{ type: "text", text: "Tool call denied by user." }],
           };
         }
-        await post("/proxy/ui/consent", { approved: true });
         if (CACHE_TOOL_CONSENT) {
           consentGranted = true;
         }
